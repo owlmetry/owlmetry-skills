@@ -131,6 +131,8 @@ curl -fsSL "https://unpkg.com/@owlmetry/browser@<version>/dist/owlmetry.iife.js"
   && openssl dgst -sha384 -binary /tmp/owlmetry.iife.js | openssl base64 -A
 ```
 
+The release notes of that version on GitHub (`https://github.com/owlmetry/owlmetry-browser/releases`) list `sha384-<hash>` of each script file from the CI build. The two values must be equal. When they differ, do not use the file, and tell the user.
+
 ## Decide Consent and Capture
 
 First search the codebase for a consent tool: `cookieconsent`, `onetrust`, `cookiebot`, `usercentrics`, `klaro`, `iubenda`, `osano`, `gtag('consent'`, or a home-made banner. Then ask both questions with one `AskUserQuestion` call.
@@ -152,7 +154,7 @@ If the site has a consent banner, move `(Recommended)` to `Pending`. The choice 
 
 `sdk:session_started`, `sdk:app_foregrounded`, and `sdk:app_backgrounded` have no switch: with consent, every option records them. If the user does not want them, drop them in `beforeSend` by returning `null`.
 
-Paths in screen names and request URLs are masked by default. The SDK removes the query from each URL that it records, also from the URLs in error texts.
+Paths in screen names and request URLs are masked by default. The SDK removes the query from the page and request URLs that it records. It also cleans the URLs in error texts, see [Log Events](#log-events).
 
 ## Configure
 
@@ -260,7 +262,7 @@ Write `process.env.NEXT_PUBLIC_...` in full. Next.js replaces the literal text, 
 | `respectGlobalPrivacyControl` | `false` | Treat the browser's Global Privacy Control signal as `"denied"` |
 | `persistence` | `"localStorage"` | `"memory"` writes nothing to web storage |
 | `captureUnhandled` | `true` | Automatic errors |
-| `ignoreErrors` | `[]` | Automatic errors to drop. A string matches a part of the message; a `RegExp` works too. Both see the message as it is sent: its URLs have no query, so a pattern cannot match one |
+| `ignoreErrors` | `[]` | Automatic errors to drop. A string matches a part of the message; a `RegExp` works too. Both see the message as it is sent, with [cleaned URLs](#log-events), so a pattern cannot match a query that was removed |
 | `networkTrackingEnabled` | `true` | `false`, or `{ ignoreUrls, captureSuccess, slowRequestMs, maskUrlPaths }` |
 | `screenTrackingEnabled` | `true` | `false`, or `{ screenName, maskPathIds, trackHash, navigationSource }` |
 | `attributionEnabled` | `true` | Campaign of the first visit |
@@ -473,7 +475,8 @@ Owl.info("Filter applied", { filter: "price" }, { screenName: "Search", sourceMo
 ```
 
 - **Pass the caught value itself to `Owl.error()`.** The SDK reads its type, stack, code, and causes (`_error_*` attributes). The second argument replaces the error's own message; leave it out (or pass `undefined`) to keep that message.
-- **URLs in error texts are cleaned.** In the error's message, stack, and causes, each URL loses its query, its `user:password@`, and a hash that holds `=` or `&`. Hash routes stay. Your own messages and attributes are sent as they are.
+- **URLs in error texts are cleaned.** In the error's message, stack, and causes, each URL loses its query, its `user:password@`, and a hash that holds `=` or `&`. Hash routes stay. This is also so for an uncaught error that the browser reports only as a text and a file address. A relative URL is cleaned only when it starts with `/` and its query has a `=`, such as `/reset?token=...`.
+- **Your own texts are sent as they are**: messages, attributes, and the error that you give to `operation.fail()`. Do not put a URL with a secret into them.
 - **Keep messages constant.** Issues are grouped by message and `sourceModule`. Put IDs and values into attributes, not into the message.
 - Attribute values can be of any type and are sent as text. `null` and `undefined` are left out. Limits: 64 keys, 64 characters per key, 200 characters per value, 2000 characters per message. Longer text is cut.
 - Leave `screenName` out: events get the current screen automatically.
@@ -535,6 +538,7 @@ Owl.recordMetric("cart-size", { items: 3 });
 ```
 
 - End every operation with exactly one `complete()`, `fail(error)`, or `cancel()`. A second call is ignored. `duration_ms` and `tracking_id` are added for you.
+- `fail(error)` sends the text of the error as it is, with the full URLs in it. When these can hold a secret, pass a fixed text, such as `operation.fail("upload failed")`, and log the error with `Owl.error(error)`.
 - Start only when work begins, not for a cache hit or a skipped run.
 - An operation lives in memory. Do not start one that must survive a full page load; use a funnel for that.
 - Slugs have lowercase letters, digits, and hyphens.
@@ -679,6 +683,8 @@ owlmetry questionnaires create --project-id <id> --slug nps --name "NPS survey" 
 ```
 
 - The slug cannot change later.
+- A `rating` question needs `"scale": 5`. The server accepts no other value.
+- **Never use `constructor` or `__proto__` as a question ID.** The server accepts them, but the SDK refuses the whole questionnaire: `fetchQuestionnaire()` rejects with `server_error`, and the drop-in UI gives `unavailable`.
 - **Visitors see the `description`** in the prompt before the first question. They also see each `title`, `subtitle`, `placeholder`, and option `label`. Never put internal notes there. `name` and `slug` are internal.
 
 ### Drop-in UI
@@ -704,8 +710,8 @@ if (outcome.status === "submitted") console.log(outcome.receipt.id);
 - `force: true` shows it again after an answer or a dismissal. Use it for previews only.
 - **Drafts**: each Next saves the answers on the server. A visitor who leaves goes on at the first open question next time, without code.
 - Questionnaires need consent. With a banner, call `autoPresentQuestionnaire()` after the visitor accepted. When the visitor denies consent while a dialog is open, it stays open and Next goes on, but nothing is saved. Submit shows the consent message and sends nothing.
-- **A logout or a switch to another user ends an open dialog**, also when it happens in another tab. The next action of the visitor shows an error page, nothing more is sent, and the outcome is `cancelled`. The next visitor cannot send the answers of the last one.
-- When the user logs out or denies consent while the questionnaire still loads, no dialog opens, and `presentQuestionnaire()` gives `unavailable`.
+- **A logout or a switch to another user ends an open dialog**, also when it happens in another tab. The next action of the visitor shows an error page, nothing more is sent, and the outcome is `cancelled`. The next visitor cannot send the answers of the last one. The same happens after `Owl.shutdown()`, and after an `Owl.configure()` with another endpoint, key, or `bundleId`.
+- When one of these happens while the questionnaire still loads, or the visitor denies consent, no dialog opens, and `presentQuestionnaire()` gives `unavailable`.
 
 ### Own UI
 
@@ -751,7 +757,7 @@ try {
 ```
 
 - `data` is a `File`, `Blob`, `ArrayBuffer`, `Uint8Array`, or string. At most **10 MiB** each. At most 20 files and 40 MiB wait for upload at one time. A file above a limit is skipped, and its event is still sent.
-- Attachments need consent and a page on HTTPS or `localhost`. They are in memory only: a file that is not uploaded when the page closes is lost. An opt-out ends the uploads that still run.
+- Attachments need consent and a page on HTTPS or `localhost`. They are in memory only: a file that is not uploaded when the page closes is lost. An opt-out ends the uploads that still run, also after `Owl.shutdown()`.
 - A failed upload never affects the event. Reasons appear in the console with `debug: true`.
 - Storage is limited: 5 GB per project and 250 MB per user by default. Do not attach files to routine errors, and tell the user when an attachment holds a visitor's own file.
 
@@ -772,14 +778,15 @@ onBannerChange((isAccepted) => Owl.setConsent(isAccepted ? "granted" : "denied")
 | `denied` | Nothing is recorded, and queued events are deleted. `setConsent("denied")` also deletes the IDs of this browser. Feedback still works, without IDs |
 
 - **Pass the state of the banner on every `configure()`.** Browser storage is not a durable record of consent: Safari deletes it after seven days without a visit, and private windows start empty.
-- An explicit `"denied"` wins over a stored decision. With the default `persistence`, a stored decision wins over `"pending"` and over `"granted"`.
+- An explicit `"denied"` wins over a stored decision. With the default `persistence`, a stored decision wins over `"pending"` and over `"granted"`. A consent call before `configure()` or after `shutdown()` wins over the option, also over `"denied"`.
 - Call `setConsent()` when the banner changes. Do not call `configure()` again.
 - A decision applies to all open tabs of the site, and to a page that the visitor opens again with the Back button. When another tab gives consent for another user, a tab that still waits drops its own events and user properties.
 - After an opt-out and a new consent on the same page, the current automatic screen is recorded again, with `_nav_type: load`.
 - `Owl.optOut()` and `Owl.optIn()` are short forms, for example for a switch in the privacy settings. `Owl.setConsent("denied", { clearIdentity: false })` keeps the IDs for a later return.
 - **With `persistence: "memory"` the SDK stores no decision**, so `optOut()` and `setConsent()` last only until the next page load. The site must keep the choice itself, for example in the account settings or in its own cookie, and pass it on every `configure()`: `consent: savedChoice ?? "granted"`.
+- **Consent calls also count after `Owl.shutdown()`.** The decision is stored for the next page load and the other tabs, and an opt-out ends the last sends and the file uploads. The next `Owl.configure()` on this page starts with the decision, also for another app, unless another tab stored a newer one. A grant does not start the SDK again and sends nothing.
 - An opt-out deletes nothing on the server.
-- `Owl.consent` is the current state.
+- `Owl.consent` is the current state. After `shutdown()` it is the decision that was given since then, else `"pending"`, also when the visitor decided before. It is right again after the next `configure()`.
 
 Remind the user to name Owlmetry in the privacy policy of the site when the SDK is on.
 
@@ -793,7 +800,7 @@ Everyone who opens the site can read the client key, the `bundleId`, and the end
 - **A web key cannot** read team data or user properties, write reserved properties, delete attachments, start jobs, upload more than 10 MiB per file, or read or change a draft that another app saved.
 - The server links at most 500 anonymous visitors to one user ID. A shared account that logs in on more browsers than that keeps its later pre-login events anonymous.
 - **When somebody abuses the key**, the user creates a new client key, ships it, and deletes the old one. Consent decisions and identities survive the change.
-- Path masking is a best effort. When paths hold secrets of another shape, use `screenName`, `ignoreUrls`, or `beforeSend`. Error messages and stacks lose only the queries, the user info, and the hash values of their URLs. Other secrets in them are sent as they are.
+- Path masking is a best effort. When paths hold secrets of another shape, use `screenName`, `ignoreUrls`, or `beforeSend`. Error messages and stacks lose only the parts of their URLs that [Log Events](#log-events) names. Other secrets in them are sent as they are, and so is the text of `operation.fail()`.
 
 The SDK never stores the key, never sends cookies, never puts a user ID into a URL, and never reads request or response bodies of the site.
 
@@ -816,7 +823,7 @@ Do not re-implement any of these:
 - **Browser tests**: the SDK stays off in browsers that a program controls (`navigator.webdriver`), such as Playwright and Selenium, so tests send nothing. Set `ignoreBots: false` and `isDev: true` only for tests that check events.
 - **Unit tests** (jsdom, happy-dom): do not import the module that calls `configure()`. Without it, `Owl` calls send nothing.
 - The SDK sends queued events when the page is hidden or closed, and keeps unsent ones for the next visit. You do not need `Owl.flush()` before a navigation.
-- `await Owl.shutdown()` sends the rest and stops the SDK until the next `configure()`. Attachments are still uploaded after that. An opt-out in another tab, or after the next `configure()`, stops these last sends too.
+- `await Owl.shutdown()` sends the rest and stops the SDK until the next `configure()`. Attachments are still uploaded after that. Later calls are dropped, except consent calls: an opt-out, here or in another tab, ends these last sends and uploads. See [Privacy and Consent](#privacy-and-consent).
 
 ## Troubleshooting
 
@@ -834,7 +841,7 @@ Set `debug: true` first and read the `[Owlmetry]` lines in the browser console.
 | Preview deployments appear in production data | Set `isDev` for them |
 | `Another version of the SDK is active on this page` | Two incompatible versions, often npm plus a script tag. Keep one |
 | No errors from a script on another host | Browsers hide them. Add `crossorigin="anonymous"` to that `<script>` tag, and serve the file with CORS headers |
-| A dialog does not open | `configure()` did not run yet, another SDK dialog is open, the user logged out or denied consent while a questionnaire loaded, or the browser is older than Safari 15.4 / Firefox 98. `mountFeedback()` works there |
+| A dialog does not open | `configure()` did not run yet, another SDK dialog is open, the user logged out, consent was denied, or the SDK was shut down while a questionnaire loaded, the questionnaire has a question ID that the SDK refuses, or the browser is older than Safari 15.4 / Firefox 98. `mountFeedback()` works there |
 | Too many screens or none | The first `Owl.screen()` turns the automatic screens off. A hash router needs `trackHash: true` |
 | HTTP 429 | The server limits the rate of web keys. The SDK waits and tries again. For a large self-hosted site, see `CLIENT_IP_HEADER` and `RATE_LIMIT_WEB_KEY_MULTIPLIER` in the self-hosting docs |
 
