@@ -8,9 +8,8 @@ description: >-
   spend / ROAS, attachments, integrations (RevenueCat, App Store Connect,
   Apple Search Ads), notifications, and time-series rollups / stats
   (daily + hourly pre-aggregated counts for events / users / sessions /
-  metric completions / funnel completions / questionnaire responses,
-  powering sparklines and trend queries that survive raw-event
-  retention). Use when adding Owlmetry to a project (mobile app, website /
+  metric completions / funnel completions / questionnaire responses).
+  Use when adding Owlmetry to a project (mobile app, website /
   web app, or backend), querying analytics, triaging issues, replying to
   reviews, managing surveys, listing draft / submitted questionnaire
   responses, plotting trends, or when another Owlmetry skill needs CLI

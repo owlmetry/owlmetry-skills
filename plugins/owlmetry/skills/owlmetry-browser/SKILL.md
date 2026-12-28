@@ -124,10 +124,11 @@ window.addEventListener("load", () => {
 });
 ```
 
-To pin the file contents, add `integrity="sha384-<hash>"` to the second script. This prints the hash of a published version:
+To pin the file contents, add `integrity="sha384-<hash>"` to the second script. This prints the hash of a published version, or an error and no hash when the download fails. For the UI build, use `owlmetry.full.iife.js` in all places:
 
 ```bash
-curl -sf https://unpkg.com/@owlmetry/browser@<version>/dist/owlmetry.iife.js | openssl dgst -sha384 -binary | openssl base64 -A
+curl -fsSL "https://unpkg.com/@owlmetry/browser@<version>/dist/owlmetry.iife.js" -o /tmp/owlmetry.iife.js \
+  && openssl dgst -sha384 -binary /tmp/owlmetry.iife.js | openssl base64 -A
 ```
 
 ## Decide Consent and Capture
@@ -138,7 +139,7 @@ First search the codebase for a consent tool: `cookieconsent`, `onetrust`, `cook
 
 - `Granted (Recommended)` — records and sends at once. `consent: "granted"`, the default.
 - `Pending` — for sites with a consent banner or visitors in the EU / UK. Stores and sends nothing until `Owl.setConsent()`. The last 200 events wait in memory.
-- `No browser storage` — records at once but writes nothing to web storage. `persistence: "memory"`. Each page load is then a new visitor and a new session.
+- `No browser storage` — records at once but writes nothing to web storage. `persistence: "memory"`. Each page load is then a new visitor and a new session, and an opt-out lasts only until the next page load. If visitors can opt out, the site must store that choice itself.
 
 If the site has a consent banner, move `(Recommended)` to `Pending`. The choice has legal effects, so do not tell the user that an option makes the site compliant.
 
@@ -146,8 +147,10 @@ If the site has a consent banner, move `(Recommended)` to `Pending`. The choice 
 
 - `Everything (Recommended)` — uncaught errors, page changes, failed and slow requests, campaign of the first visit. The defaults.
 - `No requests` — everything except network requests. `networkTrackingEnabled: false`.
-- `Errors only` — `screenTrackingEnabled: false`, `networkTrackingEnabled: false`, `attributionEnabled: false`.
-- `Nothing` — the three options of `Errors only`, and `captureUnhandled: false`. Only your own calls are recorded.
+- `Errors only` — uncaught errors, plus session starts and tab show / hide events. `screenTrackingEnabled: false`, `networkTrackingEnabled: false`, `attributionEnabled: false`.
+- `Minimum` — only your own calls, plus session starts and tab show / hide events. The three options of `Errors only`, and `captureUnhandled: false`.
+
+`sdk:session_started`, `sdk:app_foregrounded`, and `sdk:app_backgrounded` have no switch: with consent, every option records them. If the user does not want them, drop them in `beforeSend` by returning `null`.
 
 Paths in screen names and request URLs are masked by default, and query strings are never sent.
 
@@ -213,7 +216,7 @@ const nextConfig: NextConfig = {
 export default nextConfig;
 ```
 
-In older versions, make a client component and render it first in the root layout. The call stays outside the component. It also runs on the server, where it does nothing:
+In older versions, make a client component and render it first in the root layout. The call stays outside the component. It also runs on the server, where it does nothing. `location`, `document`, and `window` do not exist there, so an option that reads one of them needs a `typeof` check, such as `isDev` under [Options](#options):
 
 ```tsx
 // app/owlmetry.tsx
@@ -275,7 +278,7 @@ Owl.configure({
   apiKey,
   bundleId: "app.example.com",
   appVersion: "1.4.0",
-  isDev: location.hostname !== "app.example.com",
+  isDev: typeof location !== "undefined" && location.hostname !== "app.example.com",
   networkTrackingEnabled: { ignoreUrls: ["https://maps.example.com/", /\/health$/], slowRequestMs: 5000 },
   ignoreErrors: ["Loading chunk"],
   beforeSend: (event) => (event.screen_name?.startsWith("/admin") ? null : event),
@@ -291,7 +294,10 @@ connect-src https://ingest.owlmetry.com https://api.owlmetry.com
 ```
 
 - For a self-hosted server, use its own ingest and API hosts.
-- Script tag: also allow `https://unpkg.com` in `script-src`, and put the page's nonce on all three `<script>` tags.
+- Script tag, policy with a nonce: put the page's nonce on all three `<script>` tags. Add no host to `script-src`.
+- Script tag, policy with neither a nonce nor `'unsafe-inline'`: allow only the exact file in `script-src`, `https://unpkg.com/@owlmetry/browser@<version>/dist/owlmetry.iife.js` (or `owlmetry.full.iife.js`), and change it with each version. Or serve a copy of the file from the site itself, which `'self'` allows. Allow the two inline scripts by their `sha256` hashes, or move them to files of the site.
+- Script tag, policy with `'unsafe-inline'`: add only that file URL. A nonce or a hash makes browsers ignore `'unsafe-inline'`, and the other inline scripts of the site stop.
+- **Never add the bare host `https://unpkg.com`.** It serves every npm package, so it allows the scripts of an attacker too.
 - UI: Safari before 16.4 and Firefox before 101 need the nonce for styles. Pass it as `styleNonce` to the UI functions.
 
 The SDK uses no `eval` and writes no HTML.
@@ -416,14 +422,17 @@ If the project already has such a handler, add the `Owl.error()` call to it. Do 
 
 1. Run the type check and the build of the project.
 2. Set `debug: true` for now. Ask the user to open the site, or open it yourself if the user allows it. **An automated browser counts as a bot**, so the SDK stays off in Playwright, Puppeteer, or Selenium unless you set `ignoreBots: false`.
-3. The console must show no `[Owlmetry]` error, and the network panel must show `POST <endpoint>/v1/ingest` with status 200 after about one second.
+3. The console must show no `[Owlmetry]` error. What the network panel must show depends on the `Consent` choice:
+   - `Granted`: `POST <endpoint>/v1/ingest` with status 200 after about one second.
+   - `No browser storage`: the same. Each reload starts a new session.
+   - `Pending`: use a private window, because a stored decision wins over `"pending"`. There must be no request to `/v1/ingest` before the visitor decides. Then accept the banner, and the `POST` must follow. If it does not, the banner does not call `Owl.setConsent("granted")`.
 4. Load `/owlmetry-cli` and query the events. A local site sends development data, which the default query hides:
 
 ```bash
 owlmetry events --app-id <app-id> --since 10m --data-mode development --format json
 ```
 
-Expect `sdk:session_started` and `sdk:screen_appeared`. Remove `debug: true` afterwards.
+Expect `sdk:session_started` with every `Capture` choice. Expect `sdk:screen_appeared` only with `Everything` and `No requests`, or when the code calls `Owl.screen()`. Remove `debug: true` afterwards.
 
 ## Next Steps — Codebase Instrumentation
 
@@ -753,9 +762,10 @@ onBannerChange((isAccepted) => Owl.setConsent(isAccepted ? "granted" : "denied")
 | `denied` | Nothing is recorded, and queued events are deleted. `setConsent("denied")` also deletes the IDs of this browser. Feedback still works, without IDs |
 
 - **Pass the state of the banner on every `configure()`.** Browser storage is not a durable record of consent: Safari deletes it after seven days without a visit, and private windows start empty.
-- An explicit `"denied"` wins over a stored decision. A stored decision wins over `"pending"` and over `"granted"`.
+- An explicit `"denied"` wins over a stored decision. With the default `persistence`, a stored decision wins over `"pending"` and over `"granted"`.
 - Call `setConsent()` when the banner changes. Do not call `configure()` again.
 - `Owl.optOut()` and `Owl.optIn()` are short forms, for example for a switch in the privacy settings. `Owl.setConsent("denied", { clearIdentity: false })` keeps the IDs for a later return.
+- **With `persistence: "memory"` the SDK stores no decision**, so `optOut()` and `setConsent()` last only until the next page load. The site must keep the choice itself, for example in the account settings or in its own cookie, and pass it on every `configure()`: `consent: savedChoice ?? "granted"`.
 - An opt-out deletes nothing on the server.
 - `Owl.consent` is the current state.
 
@@ -766,7 +776,7 @@ Remind the user to name Owlmetry in the privacy policy of the site when the SDK 
 Everyone who opens the site can read the client key, the `bundleId`, and the endpoint. Tell the user what follows from that:
 
 - **The key is not a secret, and `bundleId` is a label, not an origin check.** A copy of the site can send data too. Do not hide the key behind a proxy to "protect" it. Never put an agent key (`owl_agent_...`) or an import key into browser code.
-- **Anybody with the key can send events as any user ID and link an anonymous ID to any user ID.** This is so for every client SDK. Use user IDs that nobody can guess. Do not base billing or access decisions on this data.
+- **Anybody with the key can send events as any user ID and link an anonymous ID to any user ID.** For a user ID that they know, they can also set, overwrite, or delete the user properties that are not reserved, and dismiss all questionnaires for that user. This is so for every client SDK. Use user IDs that nobody can guess. Do not base billing or access decisions on this data.
 - **For a user ID that somebody knows**, the key also reads that user's unfinished questionnaire draft of the same web app, and tells whether the user answered or dismissed a questionnaire. This is one more reason not to use email addresses.
 - **A web key cannot** read team data or user properties, write reserved properties, delete attachments, start jobs, upload more than 10 MiB per file, or read or change a draft that another app saved.
 - The server links at most 500 anonymous visitors to one user ID. A shared account that logs in on more browsers than that keeps its later pre-login events anonymous.
@@ -784,8 +794,8 @@ Do not re-implement any of these:
 | `sdk:session_started` | A new session after 30 idle minutes, shared by all tabs. With `_launch_ms` |
 | `sdk:app_foregrounded` / `sdk:app_backgrounded` | The tab becomes visible or hidden |
 | `sdk:screen_appeared` / `sdk:screen_disappeared` | Page and route changes, with `_nav_type` and `_duration_ms` |
-| Uncaught errors and unhandled rejections | Level `error`, with `_unhandled`. At most 30 per minute and 200 per page. Errors of browser extensions and `ResizeObserver` noise are dropped |
-| `sdk:network_request` | `fetch` and XHR: status 400 and above or no answer (`warn`), slower than 3 s (`info`). Fast successes only with `captureSuccess`. Never level `error`, so they open no issues |
+| Uncaught errors and unhandled rejections | Level `error`, with `_unhandled`. An unhandled rejection of a failed or cancelled `fetch` has the level `warn` and opens no issue. At most 30 per minute and 200 per page. Errors of browser extensions and `ResizeObserver` noise are dropped |
+| `sdk:network_request` | `fetch` and XHR: status 400 and above or no answer (`warn`), slower than 3 s (`info`), cancelled (`debug`). Fast successes only with `captureSuccess`. Never level `error`, so they open no issues |
 | `sdk:feedback_submitted`, `sdk:questionnaire_submitted`, `sdk:questionnaire_dismissed` | Feedback and questionnaires |
 | On every event | Browser, OS, locale, preferred language, `app_version`, `is_dev`, session, user, current screen; `_connection` when the browser tells. The server adds the country |
 

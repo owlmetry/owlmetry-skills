@@ -61,15 +61,22 @@ If a `owl_client_…` key is found, the API key is the project handle. Call `mcp
 **b. Node / TypeScript consumer codebase:**
 
 ```bash
-grep -rE 'Owl\.configure' --include='*.{js,mjs,ts,cjs}' . | head -20
+grep -rnE '@owlmetry/node' --include=package.json --include='*.ts' --include='*.js' --include='*.mjs' --include='*.cjs' --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=build --exclude-dir=out --exclude-dir=.next --exclude-dir=.output --exclude-dir=.nuxt --exclude-dir=.svelte-kit . | cut -c1-300 | head -20
 grep -hE 'OWLMETRY_API_KEY|OWL_API_KEY|owl_client_' .env* 2>/dev/null
 ```
+
+This is a hit only when the first command finds `@owlmetry/node`: a web frontend can have an `owl_client_` key in `.env` too.
 
 **c. Web frontend codebase** (the Web SDK, `@owlmetry/browser`):
 
 ```bash
-grep -rnE '@owlmetry/browser' --include=package.json --include='*.html' --exclude-dir=node_modules . | head -5
-grep -rnE 'Owl\.configure|bundleId:' --include='*.ts' --include='*.tsx' --include='*.js' --include='*.jsx' --include='*.vue' --include='*.svelte' --include='*.html' --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=.next . | head -20
+grep -rnE '@owlmetry/browser' --include=package.json --include='*.html' --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=build --exclude-dir=out --exclude-dir=.next --exclude-dir=.output --exclude-dir=.nuxt --exclude-dir=.svelte-kit . | cut -c1-300 | head -5
+```
+
+This is a hit only when that command finds `@owlmetry/browser`. Only then look for the `configure()` call, because Node code calls `Owl.configure` too:
+
+```bash
+grep -rnE 'Owl\.configure|bundleId:' --include='*.ts' --include='*.tsx' --include='*.js' --include='*.jsx' --include='*.vue' --include='*.svelte' --include='*.html' --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=build --exclude-dir=out --exclude-dir=.next --exclude-dir=.output --exclude-dir=.nuxt --exclude-dir=.svelte-kit . | cut -c1-300 | head -20
 grep -hE '^(NEXT_PUBLIC|VITE|NUXT_PUBLIC|PUBLIC)_[A-Z_]*OWL[A-Z_]*=' .env* 2>/dev/null
 ```
 
@@ -143,12 +150,12 @@ Use this prompt template verbatim, interpolating `<issue_id>`, `<project_id>`, `
 >
 > 1. Call `mcp__owlmetry__get-issue` with `project_id=<project_id>`, `issue_id=<issue_id>`, `occurrence_limit=10`. Note from the response: `title`, `fingerprints[]`, `occurrence_count`, `affected_user_count`, `first_seen_at`, `last_seen_at`, `first_seen_app_version`, `last_seen_app_version`, `environment` distribution, `status`, `app_name`, `app_id`.
 >
-> 2. From the returned `occurrences[]` (already newest-first, capped at 10), call `mcp__owlmetry__investigate-event` for each occurrence's `event_id` with the default `window_minutes` and `compact=true`. This returns the full session + cross-app breadcrumb timeline merged and sorted.
+> 2. From the returned `occurrences[]` (already newest-first, capped at 10), call `mcp__owlmetry__investigate-event` for each occurrence's `event_id` with the default `window_minutes` and `compact=true`. This returns the full session + cross-app breadcrumb timeline merged and sorted. Compact timelines have no `custom_attributes`, so also call `mcp__owlmetry__get-event` for the error event itself and for any `sdk:network_request` event that looks related, and read them there.
 >
 > 3. Look across the 10 timelines for:
 >    - **Shared preceding event** that consistently appears in the seconds before the error (likely root cause).
 >    - **Shared `_error_stack`** or **`_error_type`** custom attribute on the error event (call site + exception class).
->    - **Network signature**: `_http_url` + `_http_method` + `_http_status_code` on `sdk:network_request` errors.
+>    - **Network signature**: `_http_url` + `_http_method` + `_http_status` on `sdk:network_request` events. A request without an answer has `_http_error` and no status.
 >    - **`_unhandled` attribute** present (the Node or Web SDK auto-captured an uncaught exception or unhandled rejection — usually higher priority because the consumer didn't expect it).
 >    - **Cross-app context**: events from sibling apps in the same project + same session window (Owlmetry's `investigate-event` merges these in by `user_id`).
 >    - **Version concentration**: are all 10 occurrences on the same app version, or spread across multiple?
@@ -219,8 +226,8 @@ Once the user picks issue X:
 
 2. **Locate the call site**: re-read the sub-agent's report for the `_error_stack` and `_error_type` from the latest occurrence. Then grep the codebase:
    - For Swift: `grep -rnE '<class-or-message-substring>' --include='*.swift' .`
-   - For Node: `grep -rnE '<class-or-message-substring>' --include='*.{js,mjs,ts}' .`
-   - For web: `grep -rnE '<message-substring>' --include='*.ts' --include='*.tsx' --include='*.js' --include='*.jsx' --include='*.vue' --include='*.svelte' --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=.next .` Stacks come from the minified bundle, so search for the message and the `screen_name` first. `build_number` tells which build and source maps the stack belongs to.
+   - For Node: `grep -rnE '<class-or-message-substring>' --include='*.ts' --include='*.js' --include='*.mjs' --include='*.cjs' --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=build --exclude-dir=out --exclude-dir=.next --exclude-dir=.output --exclude-dir=.nuxt --exclude-dir=.svelte-kit . | cut -c1-300 | head -20`
+   - For web: `grep -rnE '<message-substring>' --include='*.ts' --include='*.tsx' --include='*.js' --include='*.jsx' --include='*.vue' --include='*.svelte' --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=build --exclude-dir=out --exclude-dir=.next --exclude-dir=.output --exclude-dir=.nuxt --exclude-dir=.svelte-kit . | cut -c1-300 | head -20` Stacks come from the minified bundle, so search for the message and the `screen_name` first. `build_number` tells which build and source maps the stack belongs to.
    - Cross-reference against the symbol or function name in the stack frame nearest to user code.
 
 3. **Help the user write the fix.** Suggest the code change but **stop after editing** — do not assume tests pass. Let the user run their own verification.
@@ -300,6 +307,7 @@ Every step has both a MCP tool and a CLI fallback. Pick one transport per run �
 | List issues (paginated) | `mcp__owlmetry__list-issues` | `owlmetry issues list --project-id <id> --status new --format json` |
 | Get issue + occurrences | `mcp__owlmetry__get-issue` | `owlmetry issues view <issue-id> --project-id <id> --format json` |
 | Breadcrumb timeline | `mcp__owlmetry__investigate-event` | `owlmetry events investigate <event-id> --format json` |
+| Get event (for `custom_attributes`) | `mcp__owlmetry__get-event` | `owlmetry events view <event-id> --format json` |
 | Add comment | `mcp__owlmetry__add-issue-comment` | `owlmetry issues comment <issue-id> --project-id <id> --body "..."` |
 | Claim (→ in_progress) | `mcp__owlmetry__claim-issue` | `owlmetry issues claim <issue-id> --project-id <id>` |
 | Resolve (version required) | `mcp__owlmetry__resolve-issue` | `owlmetry issues resolve <issue-id> --project-id <id> --version <v>` |
