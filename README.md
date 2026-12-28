@@ -1,6 +1,6 @@
 # Owlmetry Skills
 
-[Claude Code](https://claude.com/claude-code) plugin marketplace for [Owlmetry](https://owlmetry.com) — the self-hosted analytics platform for mobile and backend apps.
+[Claude Code](https://claude.com/claude-code) plugin marketplace for [Owlmetry](https://owlmetry.com) — the self-hosted analytics platform for mobile, web, and backend apps.
 
 ## Install
 
@@ -15,12 +15,14 @@ That's it. Claude Code clones this repo, registers the skills, and auto-updates 
 
 ## What you get
 
-The `owlmetry` plugin installs four skills:
+The `owlmetry` plugin installs six skills:
 
 | Skill | Use when |
 |-------|----------|
 | `owlmetry-cli` | Signing up, creating projects and apps, defining metrics and funnels, querying events, triaging issues and feedback from the command line. |
 | `owlmetry-swift` | Instrumenting an iOS, iPadOS, or macOS app with the [Owlmetry Swift SDK](https://github.com/owlmetry/owlmetry-swift). |
+| `owlmetry-android` | Instrumenting an Android app (Kotlin, Jetpack Compose) with the [Owlmetry Android SDK](https://github.com/owlmetry/owlmetry-android). |
+| `owlmetry-browser` | Instrumenting a website or web app (React, Next.js, Vue, Svelte, plain HTML) with the [`@owlmetry/browser`](https://www.npmjs.com/package/@owlmetry/browser) Web SDK. |
 | `owlmetry-node` | Instrumenting a Node.js backend (Express, Fastify, serverless) with the [`@owlmetry/node`](https://www.npmjs.com/package/@owlmetry/node) SDK. |
 | `owlmetry-investigate-issues` | Triaging open issues for the current project — fans out sub-agents to read occurrences and breadcrumb timelines, compiles a prioritized breakdown, and walks you through claim → fix → resolve. |
 

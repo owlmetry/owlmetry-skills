@@ -65,7 +65,17 @@ grep -rE 'Owl\.configure' --include='*.{js,mjs,ts,cjs}' . | head -20
 grep -hE 'OWLMETRY_API_KEY|OWL_API_KEY|owl_client_' .env* 2>/dev/null
 ```
 
-**c. iOS bundle ID lookup:**
+**c. Web frontend codebase** (the Web SDK, `@owlmetry/browser`):
+
+```bash
+grep -rnE '@owlmetry/browser' --include=package.json --include='*.html' --exclude-dir=node_modules . | head -5
+grep -rnE 'Owl\.configure|bundleId:' --include='*.ts' --include='*.tsx' --include='*.js' --include='*.jsx' --include='*.vue' --include='*.svelte' --include='*.html' --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=.next . | head -20
+grep -hE '^(NEXT_PUBLIC|VITE|NUXT_PUBLIC|PUBLIC)_[A-Z_]*OWL[A-Z_]*=' .env* 2>/dev/null
+```
+
+The `bundleId` of the `configure()` call is the `bundle_id` of a `web` app in `mcp__owlmetry__list-apps`. A full-stack repository can also hold a backend app of the same project (heuristic b).
+
+**d. iOS bundle ID lookup:**
 
 ```bash
 grep -h PRODUCT_BUNDLE_IDENTIFIER *.xcodeproj/project.pbxproj 2>/dev/null | head -3
@@ -73,11 +83,11 @@ grep -h PRODUCT_BUNDLE_IDENTIFIER *.xcodeproj/project.pbxproj 2>/dev/null | head
 
 Cross-reference the bundle ID against `mcp__owlmetry__list-apps` — the matching app's `project_id` is the answer.
 
-**d. Single-project fallback:**
+**e. Single-project fallback:**
 
 If `mcp__owlmetry__list-projects` returns exactly one project for the user's team, just use it.
 
-**e. Otherwise — ask:**
+**f. Otherwise — ask:**
 
 If there are 2–4 projects, ask directly via `AskUserQuestion` (header `"Project"`), one option per project labeled `<Name> (<slug>)`.
 
@@ -139,7 +149,7 @@ Use this prompt template verbatim, interpolating `<issue_id>`, `<project_id>`, `
 >    - **Shared preceding event** that consistently appears in the seconds before the error (likely root cause).
 >    - **Shared `_error_stack`** or **`_error_type`** custom attribute on the error event (call site + exception class).
 >    - **Network signature**: `_http_url` + `_http_method` + `_http_status_code` on `sdk:network_request` errors.
->    - **`_unhandled` attribute** present (Node SDK auto-captured an uncaughtException / unhandledRejection — usually higher priority because the consumer didn't expect it).
+>    - **`_unhandled` attribute** present (the Node or Web SDK auto-captured an uncaught exception or unhandled rejection — usually higher priority because the consumer didn't expect it).
 >    - **Cross-app context**: events from sibling apps in the same project + same session window (Owlmetry's `investigate-event` merges these in by `user_id`).
 >    - **Version concentration**: are all 10 occurrences on the same app version, or spread across multiple?
 >
@@ -210,6 +220,7 @@ Once the user picks issue X:
 2. **Locate the call site**: re-read the sub-agent's report for the `_error_stack` and `_error_type` from the latest occurrence. Then grep the codebase:
    - For Swift: `grep -rnE '<class-or-message-substring>' --include='*.swift' .`
    - For Node: `grep -rnE '<class-or-message-substring>' --include='*.{js,mjs,ts}' .`
+   - For web: `grep -rnE '<message-substring>' --include='*.ts' --include='*.tsx' --include='*.js' --include='*.jsx' --include='*.vue' --include='*.svelte' --exclude-dir=node_modules --exclude-dir=dist --exclude-dir=.next .` Stacks come from the minified bundle, so search for the message and the `screen_name` first. `build_number` tells which build and source maps the stack belongs to.
    - Cross-reference against the symbol or function name in the stack frame nearest to user code.
 
 3. **Help the user write the fix.** Suggest the code change but **stop after editing** — do not assume tests pass. Let the user run their own verification.
@@ -217,6 +228,7 @@ Once the user picks issue X:
 4. **Ask about version bump** via `AskUserQuestion` (header `"Version"`):
    - For Swift apps, read current version from `Info.plist` `CFBundleShortVersionString` or `MARKETING_VERSION` in `.pbxproj` / `.xcconfig`.
    - For Node packages, read `package.json` `version`.
+   - For web apps, read the value that `Owl.configure()` gets as `appVersion`; it often comes from `package.json` through the build config.
    - Options:
      - `Bump to <next-patch> (Recommended)` — e.g. `1.4.0 → 1.4.1` for a bug fix.
      - `Bump to <next-minor>` — e.g. `1.4.0 → 1.5.0` if the fix ships alongside a new feature.

@@ -10,10 +10,11 @@ description: >-
   (daily + hourly pre-aggregated counts for events / users / sessions /
   metric completions / funnel completions / questionnaire responses,
   powering sparklines and trend queries that survive raw-event
-  retention). Use when adding Owlmetry to a project, querying analytics,
-  triaging issues, replying to reviews, managing surveys, listing draft /
-  submitted questionnaire responses, plotting trends, or when another
-  Owlmetry skill needs CLI setup as a prerequisite.
+  retention). Use when adding Owlmetry to a project (mobile app, website /
+  web app, or backend), querying analytics, triaging issues, replying to
+  reviews, managing surveys, listing draft / submitted questionnaire
+  responses, plotting trends, or when another Owlmetry skill needs CLI
+  setup as a prerequisite.
   IMPORTANT: You MUST load this skill before running ANY `owlmetry` CLI
   command. The CLI has non-obvious subcommand syntax and flags — do not
   guess.
@@ -22,7 +23,7 @@ allowed-tools: Bash
 
 ## What is Owlmetry?
 
-Owlmetry is a self-hosted analytics platform for mobile and backend apps. It captures events, structured metrics, and funnel conversions from client SDKs (Swift, Node.js), stores them in a partitioned PostgreSQL database, and exposes query and management APIs.
+Owlmetry is a self-hosted analytics platform for mobile, web, and backend apps. It captures events, structured metrics, and funnel conversions from client SDKs (Swift, Android, Web, Node.js), stores them in a partitioned PostgreSQL database, and exposes query and management APIs.
 
 The **CLI** is the management and query tool — it does not ingest events. You use it to create projects and apps, define metrics and funnels, query event data, and view analytics. SDKs handle event ingestion using client keys (`owl_client_...`). The CLI uses agent keys (`owl_agent_...`) for reading data and managing resources.
 
@@ -98,14 +99,15 @@ Save the returned `id` — you need it for the next command.
 **Create an app** — choose the platform based on the project type:
 - Swift/SwiftUI → `apple`
 - Kotlin/Android → `android`
-- Web frontend → `web`
+- Website or web frontend (code that runs in the browser) → `web`
 - Node.js/backend → `backend`
 
 ```bash
 owlmetry apps create --project-id <project-id> --name "<AppName>" --platform <platform> [--bundle-id <bundle-id>] --format json
 ```
 - **Strict naming:** app names MUST be `<project name> <platform>` — e.g. "Lofi iOS", "Lofi Android", "Lofi Web", "Lofi Backend". Always include the platform suffix, even if the project name seems to imply a platform.
-- `--bundle-id` is required for apple/android/web (e.g., `com.example.myapp`), omitted for backend.
+- `--bundle-id` is required for apple/android/web (e.g., `com.example.myapp`), omitted for backend. For `web`, use the primary hostname of the site (e.g., `app.example.com`).
+- A full-stack web project (Next.js, Nuxt, SvelteKit) needs two apps: `web` for the browser code and `backend` for the server code. Never use one client key for both.
 - The response includes a `client_secret` (`owl_client_...`) — this is the SDK API key for event ingestion. Save it.
 
 ### Step 4 — Integrate the SDK
@@ -113,6 +115,8 @@ owlmetry apps create --project-id <project-id> --name "<AppName>" --platform <pl
 Use the `client_secret` from Step 3 to configure the appropriate SDK:
 - **Node.js projects** → follow the `owlmetry-node` skill file
 - **Swift/iOS projects** → follow the `owlmetry-swift` skill file
+- **Kotlin/Android projects** → follow the `owlmetry-android` skill file
+- **Websites and web frontends (React, Next.js, Vue, plain HTML)** → follow the `owlmetry-browser` skill file
 
 Pass the **ingest endpoint** and client key to the SDK's `configure()` call. Read `~/.owlmetry/config.json` for the `ingest_endpoint` value (set during auth). For the hosted platform it's `https://ingest.owlmetry.com`. For self-hosted it defaults to the API endpoint.
 
@@ -693,7 +697,7 @@ A typical end-to-end flow for adding Owlmetry to a new project:
 2. **Create a project** (CLI): `owlmetry projects create --name "..." --slug "..." --format json`
 3. **Create apps** (CLI): `owlmetry apps create --platform apple --bundle-id com.example.myapp` (and/or android, web, backend)
 4. **Note the client key**: from the app creation response — pass this to the SDK
-5. **Integrate the SDK** (switch to `/owlmetry-swift` or `/owlmetry-node` skill): Add the SDK dependency, configure with `ingest_endpoint` and client key, verify the project builds
+5. **Integrate the SDK** (switch to `/owlmetry-swift`, `/owlmetry-android`, `/owlmetry-browser` or `/owlmetry-node` skill): Add the SDK dependency, configure with `ingest_endpoint` and client key, verify the project builds
 
 After setup, the SDK skill will prompt the user to choose which instrumentation to start with. The three areas and what's needed:
 
