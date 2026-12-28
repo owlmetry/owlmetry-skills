@@ -1,7 +1,8 @@
 {
   "name": "owlmetry",
-  "description": "Claude Code skills for OwlMetry — CLI, Node SDK, Swift SDK, and Android SDK instrumentation",
+  "description": "Claude Code skills for OwlMetry — CLI, Web SDK, Node SDK, Swift SDK, and Android SDK instrumentation",
   "homepage": "https://owlmetry.com",
   "repository": "https://github.com/owlmetry/owlmetry-skills",
-  "license": "MIT"
+  "license": "MIT",
+  "keywords": ["owlmetry", "analytics", "sdk", "ios", "swift", "android", "kotlin", "web", "browser", "javascript", "node", "cli"]
 }

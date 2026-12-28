@@ -24,6 +24,8 @@ Run silently. Only inform the user if an update is available.
 
 Skill updates arrive through Claude Code's plugin marketplace (`/plugin marketplace update owlmetry-skills`).
 
+> **This skill is for server code.** For code that runs in the browser, including the client side of Next.js, Nuxt, and SvelteKit, use the `/owlmetry-browser` skill with a separate app of the platform `web`.
+
 ## Prerequisite
 
 You need an **ingest endpoint** and a **client key** (`owl_client_...`) for a backend app. Both come from the CLI setup flow.
@@ -317,7 +319,7 @@ const owl = Owl.withSession(clientSessionId).withUser(userId);
 owl.info('Request received', { path: req.url });
 ```
 
-The typical pattern: have the client propagate its session ID via an HTTP header, then scope the request. Swift clients expose `Owl.sessionId` publicly for exactly this purpose.
+The typical pattern: have the client propagate its session ID via an HTTP header, then scope the request. The Swift, Android, and Web SDKs expose `Owl.sessionId` publicly for exactly this purpose.
 
 ```typescript
 // Fastify
@@ -336,6 +338,14 @@ if let sessionId = Owl.sessionId {
 }
 ```
 
+```typescript
+// Browser client (@owlmetry/browser)
+const sessionId = Owl.sessionId;
+await fetch('/api/orders', { headers: sessionId ? { 'X-Owl-Session-Id': sessionId } : {} });
+```
+
+When the browser calls an API on another origin, add `X-Owl-Session-Id` to the `Access-Control-Allow-Headers` of that API; otherwise the browser blocks the request.
+
 For callers that can't scope, `info/debug/warn/error` also accept a per-call `sessionId` in their options object:
 
 ```typescript
@@ -344,7 +354,7 @@ Owl.info('Webhook received', { provider: 'stripe' }, { sessionId: clientSessionI
 
 Precedence: per-call `options.sessionId` > scope `withSession(...)` > default process session ID.
 
-Session IDs should be UUID strings (the Swift SDK's `Owl.sessionId` already is). Non-UUID values passed to `withSession()` or `options.sessionId` are silently ignored — the event falls back to the SDK's default session ID. This means a malformed or missing client header will never crash a request handler. Invalid values are logged via `console.error` only when `debug: true` is set on configure.
+Session IDs should be UUID strings (the `Owl.sessionId` of the Swift, Android, and Web SDKs already is). Non-UUID values passed to `withSession()` or `options.sessionId` are silently ignored — the event falls back to the SDK's default session ID. This means a malformed or missing client header will never crash a request handler. Invalid values are logged via `console.error` only when `debug: true` is set on configure.
 
 ## Funnel Tracking
 
@@ -440,6 +450,8 @@ Connect RevenueCat to my Owlmetry project so I can see paid vs free users:
 ## User Feedback
 
 Forward free-text feedback collected by your own frontend (form, chat widget, support page) into the Owlmetry feedback tracker. Use this when your Node server is the pass-through between the end user and Owlmetry.
+
+> **Website with the Web SDK?** Do not forward. `@owlmetry/browser` sends feedback directly from the browser and has a ready-made form. See the `/owlmetry-browser` skill.
 
 ```typescript
 try {
