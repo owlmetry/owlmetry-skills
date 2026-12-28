@@ -104,7 +104,7 @@ Use this only for a site without a bundler. Put it in the `<head>`, in front of 
 <script>
 !function(w){if(w.Owlmetry)return;var q=[],O={};
 "configure info debug warn error step recordMetric screen setUser clearUser setUserProperties setConsent optIn optOut"
-.split(" ").forEach(function(m){O[m]=function(){q.length<100&&q.push([m,[].slice.call(arguments),Date.now()])}});
+.split(" ").forEach(function(m){O[m]=function(){(q.length<100||/^(setC|opt)/.test(m))&&q.push([m,[].slice.call(arguments),Date.now()])}});
 w.Owlmetry={Owl:O,_q:q}}(window);
 </script>
 <script async src="https://unpkg.com/@owlmetry/browser@<version>/dist/owlmetry.iife.js" crossorigin="anonymous"></script>
@@ -113,7 +113,7 @@ Owlmetry.Owl.configure({ endpoint: "https://ingest.owlmetry.com", apiKey: "owl_c
 </script>
 ```
 
-- The first script is a stub. Copy it unchanged. It keeps up to 100 calls until the SDK has loaded, so the site also works when a blocker stops the SDK.
+- The first script is a stub. Copy it unchanged. It keeps up to 100 calls, and every consent call (`setConsent`, `optIn`, `optOut`), until the SDK has loaded, so the site also works when a blocker stops the SDK.
 - The global is `Owlmetry`, so every call in this skill becomes `Owlmetry.Owl.info(...)`.
 - For the drop-in UI, load `dist/owlmetry.full.iife.js` instead. It adds `Owlmetry.ui`.
 - The stub knows only the calls that return nothing. `startOperation()`, `flush()`, `Owl.sessionId`, feedback, questionnaires, and `Owlmetry.ui` exist only after the SDK has loaded. Use them in event handlers or after the `load` event, with optional chaining:
@@ -152,7 +152,7 @@ If the site has a consent banner, move `(Recommended)` to `Pending`. The choice 
 
 `sdk:session_started`, `sdk:app_foregrounded`, and `sdk:app_backgrounded` have no switch: with consent, every option records them. If the user does not want them, drop them in `beforeSend` by returning `null`.
 
-Paths in screen names and request URLs are masked by default, and query strings are never sent.
+Paths in screen names and request URLs are masked by default. The SDK removes the query from each URL that it records, also from the URLs in error texts.
 
 ## Configure
 
@@ -243,9 +243,9 @@ Write `process.env.NEXT_PUBLIC_...` in full. Next.js replaces the literal text, 
 
 ### What `configure()` does
 
-- It never throws. It returns `false` when the SDK stays off, and the browser console tells why (`[Owlmetry] configure() ignored: ...`).
+- It never throws. It returns `false` when the SDK stays off, and the browser console tells why (`[Owlmetry] configure() ignored: ...`). For a bot it tells this only with `debug: true`.
 - A second call with the same endpoint, key, and `bundleId` does nothing, so hot reload and React Strict Mode are safe. **It also ignores changed options.** To change consent later, call `Owl.setConsent()`, not `configure()`.
-- Up to 100 calls before `configure()` are kept and replayed with their original time.
+- Up to 100 calls before `configure()` are kept and replayed with their original time. Consent calls are never dropped, also not above that number.
 
 ### Options
 
@@ -255,12 +255,12 @@ Write `process.env.NEXT_PUBLIC_...` in full. Next.js replaces the literal text, 
 |---|---|---|
 | `appVersion` | — | Version of the site. **Set it.** Issue regressions are found by its order, so use a semantic version or a date (`2026.12.28`), never a commit hash |
 | `buildNumber` | — | Commit hash of the build. It tells which source maps fit a stack: stacks arrive as the browser reports them |
-| `isDev` | `true` on `localhost` | Development data. Preview and staging sites count as **production** unless you set this |
-| `consent` | `"granted"` | See [Privacy and Consent](#privacy-and-consent) |
+| `isDev` | `true` on `localhost` with `http:` or a port | Development data. Preview and staging sites count as **production** unless you set this |
+| `consent` | `"granted"` | See [Privacy and Consent](#privacy-and-consent). An unknown value, such as `null`, counts as `"pending"` |
 | `respectGlobalPrivacyControl` | `false` | Treat the browser's Global Privacy Control signal as `"denied"` |
 | `persistence` | `"localStorage"` | `"memory"` writes nothing to web storage |
 | `captureUnhandled` | `true` | Automatic errors |
-| `ignoreErrors` | `[]` | Automatic errors to drop. A string matches a part of the message; a `RegExp` works too |
+| `ignoreErrors` | `[]` | Automatic errors to drop. A string matches a part of the message; a `RegExp` works too. Both see the message as it is sent: its URLs have no query, so a pattern cannot match one |
 | `networkTrackingEnabled` | `true` | `false`, or `{ ignoreUrls, captureSuccess, slowRequestMs, maskUrlPaths }` |
 | `screenTrackingEnabled` | `true` | `false`, or `{ screenName, maskPathIds, trackHash, navigationSource }` |
 | `attributionEnabled` | `true` | Campaign of the first visit |
@@ -315,7 +315,8 @@ Owl.clearUser();
 ```
 
 - `setUser()` links the anonymous visitor to the user, so events from before the login belong to the user too. A repeated call with the same ID does nothing, so it is safe on every page load.
-- `clearUser()` starts a **new anonymous visitor and a new session**. This differs from the Swift and Android SDKs. Later events never belong to the user who logged out.
+- `clearUser()` starts a **new anonymous visitor and a new session**. This differs from the Swift and Android SDKs. Later events never belong to the user who logged out. Without a user it does nothing. `setUser()` with the ID of another user does the same first.
+- **While consent is pending, a logout or a switch to another user drops the events held so far**: the person who caused them never accepted. `clearUser()` also works while consent is pending or denied. It then removes the user of an earlier visit from the browser, with the session, the attribution, and all else that is kept about that user.
 - **Call `clearUser()` only in the logout handler.** Most auth hooks report "no user" for a moment while they load. A `clearUser()` in that branch splits the visitor on every page load.
 - **Use an ID that nobody can guess**, such as a UUID, and not an email address. See [Security](#security).
 - If the project also has mobile apps or a backend, use the same user ID there. That joins the timelines.
@@ -472,6 +473,7 @@ Owl.info("Filter applied", { filter: "price" }, { screenName: "Search", sourceMo
 ```
 
 - **Pass the caught value itself to `Owl.error()`.** The SDK reads its type, stack, code, and causes (`_error_*` attributes). The second argument replaces the error's own message; leave it out (or pass `undefined`) to keep that message.
+- **URLs in error texts are cleaned.** In the error's message, stack, and causes, each URL loses its query, its `user:password@`, and a hash that holds `=` or `&`. Hash routes stay. Your own messages and attributes are sent as they are.
 - **Keep messages constant.** Issues are grouped by message and `sourceModule`. Put IDs and values into attributes, not into the message.
 - Attribute values can be of any type and are sent as text. `null` and `undefined` are left out. Limits: 64 keys, 64 characters per key, 200 characters per value, 2000 characters per message. Longer text is cut.
 - Leave `screenName` out: events get the current screen automatically.
@@ -561,6 +563,7 @@ owlmetry funnels create --project-id <id> --name "Activation" --slug activation 
 ```
 
 - Use 3–6 steps for one flow. Each step must be a point that **every** user passes on the way to the goal.
+- **Only `Owl.step()` events are funnel steps.** An automatic page view is not one: a page view that is a step needs its own `Owl.step()` call. A `screen_name` in the `event_filter` only narrows a step to the `Owl.step()` calls made on that screen.
 - Optional clicks are events, not steps. Alternative paths are separate funnels.
 - A step belongs to the outcome (the account exists), not to the click.
 - Funnels span the apps of a project. A step on the web and the next one in a mobile app or a backend work together when all sides use the same user ID.
@@ -616,6 +619,11 @@ button.addEventListener("click", async () => {
 
 In React, call `mountFeedback()` in an effect with a ref, and return `() => form.close()`. The UI functions never throw. When they cannot show anything, the console tells why.
 
+- The form works in every consent state. Without consent, the message is sent without user ID and session ID.
+- With `showsContactFields: false`, a prefilled `email` that is not valid is left out, and the message is still sent.
+- Both functions return a handle with `close()` and `element`. `element` is `null` while the UI is off the page.
+- A dialog that the page removes from the DOM, for example with its whole `<body>`, counts as closed: `onCancel` runs, or `onSubmitted` when the message was already on its way and arrives.
+
 ### Own UI
 
 ```ts
@@ -636,7 +644,7 @@ Send feedback directly from the browser. A detour over your own backend is not n
 
 ### Look and texts
 
-All UI functions take `theme` (`"auto"`, `"light"`, `"dark"`), `tint`, `styleNonce`, and `strings` (any part of the texts). **The default texts are English**, so pass `strings` on a site in another language. For more, use CSS:
+All UI functions take `theme` (`"auto"`, `"light"`, `"dark"`), `tint`, `styleNonce`, and `strings` (any part of the texts). **The default texts are English**, so pass `strings` on a site in another language. `tint` must be a plain color value, such as `#0a7d55`. `var(--brand)` does not work there: put `[data-owlmetry] { --owl-color-primary: var(--brand) }` in the styles of the page instead. For more, use CSS:
 
 ```css
 [data-owlmetry] {
@@ -692,10 +700,12 @@ if (outcome.status === "submitted") console.log(outcome.receipt.id);
 - Trigger conditions, all combined with AND: `launches` (sessions, not page loads), `foregrounds` (returns to the tab), `daysSinceFirstLaunch`, `hoursSinceFirstLaunch`. Without a trigger it shows at once. `{ manual: true }` never shows it.
 - The trigger is checked at the call and each time the visitor comes back to the tab. Call `autoPresentQuestionnaire()` **after** `configure()`. It returns a function that stops it; return that function from a React effect.
 - `autoPresentQuestionnaire()` first asks whether the visitor has time (`showsConsent: true`). `presentQuestionnaire()` starts with the first question.
-- `outcome.status` is `submitted`, `cancelled`, `dismissed`, `ineligible` (with `reason`), or `unavailable`. The promise never rejects.
+- `outcome.status` is `submitted`, `cancelled`, `dismissed`, `ineligible` (with `reason`), or `unavailable`. The promise never rejects. A dialog that the page removes from the DOM gives `cancelled`, or the result of a submit that was already on its way.
 - `force: true` shows it again after an answer or a dismissal. Use it for previews only.
 - **Drafts**: each Next saves the answers on the server. A visitor who leaves goes on at the first open question next time, without code.
-- Questionnaires need consent. With a banner, call `autoPresentQuestionnaire()` after the visitor accepted.
+- Questionnaires need consent. With a banner, call `autoPresentQuestionnaire()` after the visitor accepted. When the visitor denies consent while a dialog is open, it stays open and Next goes on, but nothing is saved. Submit shows the consent message and sends nothing.
+- **A logout or a switch to another user ends an open dialog**, also when it happens in another tab. The next action of the visitor shows an error page, nothing more is sent, and the outcome is `cancelled`. The next visitor cannot send the answers of the last one.
+- When the user logs out or denies consent while the questionnaire still loads, no dialog opens, and `presentQuestionnaire()` gives `unavailable`.
 
 ### Own UI
 
@@ -719,7 +729,7 @@ await Owl.dismissQuestionnaires();
 
 - Answers by type: text and single choice are a `string` (the option ID), multiple choice is a `string[]`, rating and NPS are a `number`. `null` removes an answer.
 - A question that you leave out loses its saved answer, so pass all answers each time.
-- These calls reject with an `OwlError`. Compare `error.code`, not `instanceof`. `consent_denied`: no consent yet. `invalid_answers`: an answer does not fit. `not_found`: wrong slug. `server_error` with `status` 409: the visitor already submitted, or went on in another app of the project; do not try again.
+- These calls reject with an `OwlError`. Compare `error.code`, not `instanceof`. `consent_denied`: no consent yet, or the visitor denied it while `fetchQuestionnaire()` ran. `invalid_answers`: an answer does not fit. `not_found`: wrong slug. `server_error` with `status` 409: the visitor already submitted, or went on in another app of the project; do not try again.
 
 **Several apps in one project**: a draft from the web moves to a mobile app when the visitor goes on there. From then on the website gets `already_responded`. A draft from a mobile app is never readable on the web.
 
@@ -740,8 +750,8 @@ try {
 }
 ```
 
-- `data` is a `File`, `Blob`, `ArrayBuffer`, `Uint8Array`, or string. At most **10 MiB** each.
-- Attachments need consent and a page on HTTPS or `localhost`. They are in memory only: a file that is not uploaded when the page closes is lost.
+- `data` is a `File`, `Blob`, `ArrayBuffer`, `Uint8Array`, or string. At most **10 MiB** each. At most 20 files and 40 MiB wait for upload at one time. A file above a limit is skipped, and its event is still sent.
+- Attachments need consent and a page on HTTPS or `localhost`. They are in memory only: a file that is not uploaded when the page closes is lost. An opt-out ends the uploads that still run.
 - A failed upload never affects the event. Reasons appear in the console with `debug: true`.
 - Storage is limited: 5 GB per project and 250 MB per user by default. Do not attach files to routine errors, and tell the user when an attachment holds a visitor's own file.
 
@@ -758,12 +768,14 @@ onBannerChange((isAccepted) => Owl.setConsent(isAccepted ? "granted" : "denied")
 | State | What happens |
 |---|---|
 | `granted` | Everything works |
-| `pending` | Nothing is stored or sent, except feedback without IDs. The last 200 events wait in memory and are sent after `"granted"` |
+| `pending` | Nothing is stored or sent, except feedback without IDs. The last 200 events wait in memory and are sent after `"granted"`. A logout or another user drops them |
 | `denied` | Nothing is recorded, and queued events are deleted. `setConsent("denied")` also deletes the IDs of this browser. Feedback still works, without IDs |
 
 - **Pass the state of the banner on every `configure()`.** Browser storage is not a durable record of consent: Safari deletes it after seven days without a visit, and private windows start empty.
 - An explicit `"denied"` wins over a stored decision. With the default `persistence`, a stored decision wins over `"pending"` and over `"granted"`.
 - Call `setConsent()` when the banner changes. Do not call `configure()` again.
+- A decision applies to all open tabs of the site, and to a page that the visitor opens again with the Back button. When another tab gives consent for another user, a tab that still waits drops its own events and user properties.
+- After an opt-out and a new consent on the same page, the current automatic screen is recorded again, with `_nav_type: load`.
 - `Owl.optOut()` and `Owl.optIn()` are short forms, for example for a switch in the privacy settings. `Owl.setConsent("denied", { clearIdentity: false })` keeps the IDs for a later return.
 - **With `persistence: "memory"` the SDK stores no decision**, so `optOut()` and `setConsent()` last only until the next page load. The site must keep the choice itself, for example in the account settings or in its own cookie, and pass it on every `configure()`: `consent: savedChoice ?? "granted"`.
 - An opt-out deletes nothing on the server.
@@ -781,7 +793,7 @@ Everyone who opens the site can read the client key, the `bundleId`, and the end
 - **A web key cannot** read team data or user properties, write reserved properties, delete attachments, start jobs, upload more than 10 MiB per file, or read or change a draft that another app saved.
 - The server links at most 500 anonymous visitors to one user ID. A shared account that logs in on more browsers than that keeps its later pre-login events anonymous.
 - **When somebody abuses the key**, the user creates a new client key, ships it, and deletes the old one. Consent decisions and identities survive the change.
-- Path masking is a best effort. When paths hold secrets of another shape, use `screenName`, `ignoreUrls`, or `beforeSend`. Error messages and stacks are sent as they are.
+- Path masking is a best effort. When paths hold secrets of another shape, use `screenName`, `ignoreUrls`, or `beforeSend`. Error messages and stacks lose only the queries, the user info, and the hash values of their URLs. Other secrets in them are sent as they are.
 
 The SDK never stores the key, never sends cookies, never puts a user ID into a URL, and never reads request or response bodies of the site.
 
@@ -795,7 +807,7 @@ Do not re-implement any of these:
 | `sdk:app_foregrounded` / `sdk:app_backgrounded` | The tab becomes visible or hidden |
 | `sdk:screen_appeared` / `sdk:screen_disappeared` | Page and route changes, with `_nav_type` and `_duration_ms` |
 | Uncaught errors and unhandled rejections | Level `error`, with `_unhandled`. An unhandled rejection of a failed or cancelled `fetch` has the level `warn` and opens no issue. At most 30 per minute and 200 per page. Errors of browser extensions and `ResizeObserver` noise are dropped |
-| `sdk:network_request` | `fetch` and XHR: status 400 and above or no answer (`warn`), slower than 3 s (`info`), cancelled (`debug`). Fast successes only with `captureSuccess`. Never level `error`, so they open no issues |
+| `sdk:network_request` | `fetch` and XHR: status 400 and above or no answer (`warn`), slower than 3 s (`info`), cancelled (`debug`). `_http_error` tells why there is no answer, such as `TimeoutError` or `AbortError`. A failed synchronous XHR counts too. Fast successes only with `captureSuccess`. Never level `error`, so they open no issues |
 | `sdk:feedback_submitted`, `sdk:questionnaire_submitted`, `sdk:questionnaire_dismissed` | Feedback and questionnaires |
 | On every event | Browser, OS, locale, preferred language, `app_version`, `is_dev`, session, user, current screen; `_connection` when the browser tells. The server adds the country |
 
@@ -804,7 +816,7 @@ Do not re-implement any of these:
 - **Browser tests**: the SDK stays off in browsers that a program controls (`navigator.webdriver`), such as Playwright and Selenium, so tests send nothing. Set `ignoreBots: false` and `isDev: true` only for tests that check events.
 - **Unit tests** (jsdom, happy-dom): do not import the module that calls `configure()`. Without it, `Owl` calls send nothing.
 - The SDK sends queued events when the page is hidden or closed, and keeps unsent ones for the next visit. You do not need `Owl.flush()` before a navigation.
-- `await Owl.shutdown()` sends the rest and stops the SDK until the next `configure()`.
+- `await Owl.shutdown()` sends the rest and stops the SDK until the next `configure()`. Attachments are still uploaded after that. An opt-out in another tab, or after the next `configure()`, stops these last sends too.
 
 ## Troubleshooting
 
@@ -822,7 +834,7 @@ Set `debug: true` first and read the `[Owlmetry]` lines in the browser console.
 | Preview deployments appear in production data | Set `isDev` for them |
 | `Another version of the SDK is active on this page` | Two incompatible versions, often npm plus a script tag. Keep one |
 | No errors from a script on another host | Browsers hide them. Add `crossorigin="anonymous"` to that `<script>` tag, and serve the file with CORS headers |
-| A dialog does not open | `configure()` did not run yet, another SDK dialog is open, or the browser is older than Safari 15.4 / Firefox 98. `mountFeedback()` works there |
+| A dialog does not open | `configure()` did not run yet, another SDK dialog is open, the user logged out or denied consent while a questionnaire loaded, or the browser is older than Safari 15.4 / Firefox 98. `mountFeedback()` works there |
 | Too many screens or none | The first `Owl.screen()` turns the automatic screens off. A hash router needs `trackHash: true` |
 | HTTP 429 | The server limits the rate of web keys. The SDK waits and tries again. For a large self-hosted site, see `CLIENT_IP_HEADER` and `RATE_LIMIT_WEB_KEY_MULTIPLIER` in the self-hosting docs |
 
